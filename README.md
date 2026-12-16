@@ -25,6 +25,30 @@ It prints only the absolute path to `candidateN/data` next to the raw directory.
 Stop when no safe new corrections remain or after round 3. Never share raw data,
 private dictionaries or state. Completion does not guarantee anonymity.
 
+## Optional local bundle with ORIGINAL attachment bytes
+
+Only use this if the original contents (including internal metadata) may be
+transferred. Pseudonymous file names **do not** sanitize the files. Do not execute
+attachments. This ZIP is not encrypted. Use a private workspace and protect it.
+Use Python from the parser virtual environment with its `snapshot` module.
+After a successful `snapshot --one`, promptly fetch the associated files. For
+`snapshot --all` use `fetch --all` instead with the same two-variable config.
+
+```sh
+umask 077
+"$PY" -m youtrack_anonymizer.bundle fetch --one --env-file "$W/secrets/.env" --raw "$W/raw"
+# Run the rounds above. RESULT is the last successful round's absolute data path.
+"$PY" -m youtrack_anonymizer.bundle pack --raw "$W/raw" --data "$RESULT" --out "$W/delivery"
+```
+
+Fetch uses only same-origin API file routes, deduplicates by attachment ID,
+skips explicitly removed records, and checks sizes. Only the private cache
+`original-files/` next to the snapshot keeps the index. Pack requires an unused
+output path. It verifies the round and file hashes, adds `relative_path` and
+`sha256` to attachment records, and produces `youtrack/` plus `youtrack.zip`.
+The ZIP contains only three JSONL files and `attachments/`, including an empty
+directory when needed. Never use partial output after a nonzero exit.
+
 ## Separate review-gated workflow (run, build, verify)
 
 Use a new private workspace outside any synced or version-controlled directory. In the commands below `W` is its absolute path and `P` is the absolute path of a reviewed parser checkout with a local `.venv` created by `uv sync --frozen`. Check both revisions before installation. Only use an account authorized for **all** projects and articles that it can read. No project filter is applied.
