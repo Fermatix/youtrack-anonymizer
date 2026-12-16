@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import tempfile
 import unittest
 import zipfile
@@ -7,7 +8,14 @@ from unittest.mock import patch
 
 from youtrack_anonymizer.__main__ import run_round
 from youtrack_anonymizer.inventory import FILES, Invalid, inspect, records, save
-from youtrack_anonymizer.bundle import fetch, pack, inventory, filename
+from youtrack_anonymizer.bundle import (
+    fetch,
+    pack,
+    inventory,
+    filename,
+    check_issue_key,
+    add_project,
+)
 
 
 @unittest.skipUnless(importlib.util.find_spec("youtrack_parser"), "requires parser")
@@ -94,12 +102,80 @@ class Bundle(unittest.TestCase):
         self.assertEqual(issue["issue"]["summary"], link)
         with zipfile.ZipFile(out / "youtrack.zip") as archive:
             self.assertEqual(
-                set(archive.namelist()), set(FILES.values()) | {"attachments/", link}
+                set(archive.namelist()),
+                set(FILES.values()) | {"attachments/", link, "project_map.json"},
             )
+            alias = next(records(folder, "project"))["payload"]["shortName"]
+            self.assertEqual(
+                json.loads(archive.read("project_map.json")),
+                {alias: {"name": "Example Project", "shortName": "DEV"}},
+            )
+            self.assertFalse((folder / "project_map.json").exists())
             self.assertEqual(archive.read(link), b"abc")
         (folder.parent.parent / "original-files" / Path(link).name).write_bytes(b"xyz")
         with self.assertRaisesRegex(Invalid, "file_changed"):
             pack(self.raw, data, self.w / "again")
+
+    def test_project_map_with_repeated_names_and_hyphenated_keys(self):
+        self.file = None
+        self.snapshot()
+        keys = ["Dev-One", "Dev-Two"]
+        self.cfg.write_text(
+            "YOUTRACK_BASE_URL=https://tracker.example.invalid\nYOUTRACK_TOKEN=perm-synthetic\n"
+        )
+        for kind in ("project", "issue"):
+            row = next(records(self.raw, kind))
+            with (self.raw / FILES[kind]).open("w", encoding="utf-8") as f:
+                for i, key in enumerate(keys, 1):
+                    ref = {"id": f"0-{i}", "shortName": key, "name": "Пример"}
+                    if kind == "project":
+                        row["payload"] = dict(ref, description="Internal description")
+                    else:
+                        row["payload"]["issue"].update(
+                            id=f"2-{i}", project=ref, idReadable=f"{key}-007"
+                        )
+                        row["payload"]["comments"][0]["id"] = f"3-{i}"
+                    f.write(json.dumps(row) + "\n")
+        manifest = self.raw / "export_manifest.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    **json.loads(manifest.read_text()),
+                    **inspect(self.raw, original=False),
+                }
+            )
+        )
+        self.assertEqual(fetch(self.raw, self.cfg, False), 0)
+        folder = pack(self.raw, run_round(self.raw, 1), self.w / "delivery")
+        with zipfile.ZipFile(folder.parent / "youtrack.zip") as z:
+            mapping = json.loads(z.read("project_map.json"))
+            aliases = [p["payload"]["shortName"] for p in records(folder, "project")]
+            self.assertEqual(
+                mapping,
+                {
+                    a: {"name": "Пример", "shortName": k}
+                    for a, k in zip(aliases, keys, strict=True)
+                },
+            )
+            for row, key in zip(records(folder, "issue"), keys, strict=True):
+                alias, _, number = row["payload"]["issue"]["idReadable"].rpartition("-")
+                self.assertEqual(
+                    mapping[alias]["shortName"] + "-" + number, key + "-007"
+                )
+
+    def test_project_map_rejects_conflicts(self):
+        source = {"shortName": "Dev-One", "name": "Project"}
+        masked = {"shortName": "PRJ1"}
+        mapping = {}
+        add_project(mapping, source, masked)
+        with self.assertRaisesRegex(Invalid, "duplicate_project_alias"):
+            add_project(mapping, source, masked)
+        with self.assertRaisesRegex(Invalid, "issue_key_mismatch"):
+            check_issue_key(
+                mapping,
+                {"project": source, "idReadable": "Dev-One-34"},
+                {"project": masked, "idReadable": "PRJ1-35"},
+            )
 
     def test_package_each_completed_round(self):
         self.snapshot()

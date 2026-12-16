@@ -195,7 +195,31 @@ def link(source, target, index, seen):
         seen.add(key)
 
 
-def archive(folder, path, expected):
+PROJECT_MAP = "project_map.json"
+
+
+def add_project(projects, source, masked):
+    alias = masked["shortName"]
+    require(alias not in projects, "duplicate_project_alias")
+    name = source.get("name")
+    require(isinstance(name, str) and name.strip(), "missing_project_name")
+    projects[alias] = {"name": name, "shortName": source["shortName"]}
+
+
+def check_issue_key(projects, source, masked):
+    alias, _, number = masked["idReadable"].rpartition("-")
+    require(
+        alias in projects
+        and alias == masked["project"]["shortName"]
+        and number.isdecimal()
+        and projects[alias]["shortName"] == source["project"]["shortName"]
+        and projects[alias]["shortName"] + "-" + number == source["idReadable"],
+        "issue_key_mismatch",
+    )
+
+
+def archive(folder, path, expected, projects):
+    mapping = (encode(projects) + "\n").encode("utf-8")
     with zipfile.ZipFile(
         path, "x", compression=zipfile.ZIP_DEFLATED, allowZip64=True
     ) as z:
@@ -208,12 +232,14 @@ def archive(folder, path, expected):
                 if name.startswith("attachments/")
                 else zipfile.ZIP_DEFLATED,
             )
+        z.writestr(PROJECT_MAP, mapping)
     with zipfile.ZipFile(path) as z:
         require(
-            len(z.namelist()) == len(expected) + 1
-            and set(z.namelist()) == set(expected) | {"attachments/"},
+            len(z.namelist()) == len(expected) + 2
+            and set(z.namelist()) == set(expected) | {"attachments/", PROJECT_MAP},
             "bad_zip_layout",
         )
+        require(z.read(PROJECT_MAP) == mapping, "bad_project_map")
         for name, sha in expected.items():
             with z.open(name) as f:
                 require(
@@ -268,12 +294,19 @@ def pack(raw, data, out):
         require(digest(dest / name) == entry["sha256"], "file_changed")
         expected["attachments/" + name] = entry["sha256"]
     matcher = inline_names(items, index)
+    projects = {}
     for kind, name in FILES.items():
         with (folder / name).open("x", encoding="utf-8") as stream:
             for a, b in zip_longest(records(raw, kind), records(data, kind)):
                 require(a is not None and b is not None, "row_count_changed")
                 rewrite(b["payload"], matcher)
-                if kind != "project":
+                if kind == "project":
+                    add_project(projects, a["payload"], b["payload"])
+                else:
+                    if kind == "issue":
+                        check_issue_key(
+                            projects, a["payload"][kind], b["payload"][kind]
+                        )
                     link(a["payload"], b["payload"], index, seen)
                 stream.write(encode(b) + "\n")
         expected[name] = digest(folder / name)
@@ -284,7 +317,7 @@ def pack(raw, data, out):
         inspect(folder, original=False)["counts"] == stats["counts"],
         "output_coverage_mismatch",
     )
-    archive(folder, out / "youtrack.zip", expected)
+    archive(folder, out / "youtrack.zip", expected, projects)
     return folder
 
 

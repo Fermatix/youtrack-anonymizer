@@ -1,6 +1,6 @@
 # YouTrack anonymization
 
-Export one project or all accessible projects from YouTrack. The anonymizer processes project records, issues, comments and knowledge base articles in up to three rounds. It packages the results and attachments in a folder and a matching ZIP archive.
+Export one project or all accessible projects from YouTrack. The anonymizer processes project records, issues, comments and knowledge base articles in up to three rounds. It packages the results in a folder and adds a project lookup table to the ZIP archive for linking issues to code repositories.
 
 ## 1. Export records and download attachments
 
@@ -66,4 +66,10 @@ delivery/
 └── youtrack.zip
 ```
 
-The ZIP contains exactly the contents of `youtrack/`. Credentials, source records, dictionaries and working files stay outside the package.
+The ZIP contains the contents of `youtrack/` plus `project_map.json` at the archive root. The map is written directly into the ZIP. Each key is the exported project `shortName`; its value contains only the original project name and key, with spelling and case preserved.
+
+```json
+{"PRJ1":{"name":"Example Project","shortName":"DEV-APP"}}
+```
+
+To restore an issue ID, split `idReadable` at its last hyphen, look up the prefix and keep the number as text. For example, `PRJ1-007` becomes `DEV-APP-007`. The packer checks every restored ID against the source. Credentials, source records, private replacement dictionaries and working files stay outside the package.
