@@ -1,0 +1,15 @@
+.env*
+secrets/
+*.json*
+*.log
+*.zip
+output/
+raw/
+private/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.ruff_cache/
+.pytest_cache/
+.DS_Store
