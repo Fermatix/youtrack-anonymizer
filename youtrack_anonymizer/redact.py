@@ -134,25 +134,73 @@ SAFE_WORDS = {
     "https",
 }
 SECRET = re.compile(r"""(?ix)
-    -----BEGIN\s+[\w ]*PRIVATE\s+KEY-----[\s\S]*?(?:-----END\s+[\w ]*PRIVATE\s+KEY-----|\Z)
-    |\b(?:password|passwd|passphrase|secret|api[_-]?key|(?:access[_-]?)?token|cookie|authorization|пароль|токен)["']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)
+    -----BEGIN\s++[\w ]*PRIVATE\s+KEY-----[\s\S]*?(?:-----END\s++[\w ]*PRIVATE\s+KEY-----|\Z)
+    |(?<![^\W_])(?:pass(?:word|wd|phrase)?|pwd|(?:client[\s_-]?)?secret|(?:api|access|private|secret)[\s_-]?key|(?:(?:access|auth|bot|refresh)[\s_-]?)?token|sessionid|cookie|authorization|пароль|токен)["']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)
+    |\b(?:glpat-[\w-]{15,}|AIza[\w-]{35}|sk_(?:live|test)_[\w]{16,}|\d{7,12}:[\w-]{32,40}\b|ya29\.[\w-]{20,}|ASIA[A-Z0-9]{16}\b)
     |\b(?:bearer|basic)\s+[\w./+~=-]+|\bperm[:-][\w.+/:~=-]+|\b(?:gh[pousr]_|github_pat_|xox[baprs]-|sk-)[\w.+/=-]{5,}
     |(?:[?&](?:signature|sig|auth|key|token|x-amz-signature)=)[^\s<>"']+
     |\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b
-    |\b(?:ул(?:ица)?\.?|проспект|переулок|пер\.)\s+[А-ЯЁа-яё -]{2,64},?\s*(?:д(?:ом)?\.?\s*)?\d+[\w/-]*
-    |\b\d{1,5}\s+[a-z -]{2,60}\s+(?:street|st|avenue|ave|road|rd|drive|lane)\b
+    # The street class also accepts spaces. Only up to two leading spaces
+    # can be needed to meet its minimum; handle space-only names separately.
+    |\b(?:ул(?:ица)?\.?|проспект|переулок|пер\.)
+        (?:\s+(?=[ ]{0,2}(?!\s))[А-ЯЁа-яё -]{2,64},?\s*+|(?>\s+[ ]{2}\s*))
+        (?:д(?:ом)?\.?\s*)?\d+[\w/-]*
+    |\b\d{1,5}(?:\s+(?=[ ]{0,2}(?!\s))[a-z -]{2,60}\s++|(?>\s+[ ]{2}\s+))
+        (?:street|st|avenue|ave|road|rd|drive|lane)\b
     |\beyJ[\w-]+\.[\w-]+\.[\w-]+|\bAKIA[A-Z0-9]{16}\b
     |data:[^\s,]{0,120};base64,[\w+/=]+|[A-Za-z0-9+/=_-]{80,}
 """)
-URL = re.compile(r'(?i)\b(?:[a-z][a-z0-9+.-]{1,25}://|mailto:|www\.)[^\s<>"\']+')
+URL = re.compile(r'(?i)\b(?:[a-z][a-z0-9+.-]{0,63}://|mailto:|www\.)[^\s<>"\']*')
+OBSCURED = re.compile(
+    r"(?i)(?<!\S)[^\s@]{1,120}@[^\s@]{1,200}\.[a-z]+"
+    r"|\b(?:[a-f0-9]{1,4}:){5,7}[a-f0-9]{1,4}\b|\bperm[:-]"
+)
+ESCAPED = re.compile(r"%[A-Fa-f0-9]{2}")
 EMAIL = re.compile(r"(?i)(?<![\w.+-])[\w.+-]+@[\w.-]+")
-CONTACT = re.compile(r"""(?ix)
+_CONTACT_START = re.compile(r"""(?ix)
     (?<!\w)@[\w.-]+|(?<!\w)(?:\d{1,3}\.){3}\d{1,3}(?!\w)
     |(?<![\w-])\+?\d(?:[ ().-]{0,3}\d){9,18}(?!\w)
     |\b(?:инн|огрн|кпп|iban)[:\s]*[\w-]{6,34}
-    |\b(?:[a-z0-9][-a-z0-9]{0,62}\.)+(?:cloud|local|internal|corp|com|net|org|io|dev|ru|рф|tech|ai|invalid|example|biz|co|me|app|site)\b(?:[/?:][^\s<>"']*)?
+    |\b(?P<label>[a-z0-9][-a-z0-9]{0,62}\.)
     |(?:/Users/|/home/|[A-Z]:\\Users\\)[^/\\\s]+""")
+_LABELS = re.compile(r"(?i)(?:[a-z0-9][-a-z0-9]{0,62}\.)+")
+_DOMAIN = re.compile(
+    _LABELS.pattern
+    + r"(?:cloud|local|internal|corp|com|net|org|io|dev|ru|рф|tech|ai|invalid|example|biz|co|me|app|site)\b"
+    + r"""(?:[/?:][^\s<>"']*)?"""
+)
 KEY = re.compile(r"(?<![\w-])([\w]+(?:-[\w]+)*)-(\d+)(?!\w)")
+
+
+def contacts(text):
+    pos = failed_until = 0
+    while match := _CONTACT_START.search(text, pos):
+        if match.lastgroup == "label":
+            start = match.start()
+            pos = start + 1
+            # A failed run of labels has no valid domain suffix. Still scan
+            # inside it for other contacts, e.g. IPv4 addresses.
+            if start < failed_until:
+                continue
+            match = _DOMAIN.match(text, start)
+            if not match:
+                failed_until = _LABELS.match(text, start).end()
+                continue
+        yield match
+        pos = match.end()
+
+
+def redact_contacts(text):
+    parts = []
+    pos = 0
+    for match in contacts(text):
+        if not re.fullmatch(r"@user[0-9]+", match[0]):
+            parts.extend((text[pos : match.start()], "REDACTED"))
+            pos = match.end()
+    if not parts:
+        return text
+    parts.append(text[pos:])
+    return "".join(parts)
 
 
 def objects(v):
@@ -194,6 +242,13 @@ class Registry:
         self.overrides = {}
 
     def register(self, d):
+        # A scoped snapshot can contain references without project objects.
+        # Mask these project codes too; do not treat a reference as a local issue.
+        key = d.get("idReadable")
+        if isinstance(key, str) and d.get("id") and KEY.fullmatch(key):
+            code = key.rsplit("-", 1)[0].upper()
+            if not (code.endswith("-A") and code[:-2] in self.prefixes):
+                self.prefixes.setdefault(code, f"PRJ{len(self.prefixes) + 1}")
         if d.get("shortName"):
             prefix = d["shortName"].upper()
             self.prefixes.setdefault(
@@ -326,6 +381,18 @@ class Registry:
             return (" ".join(keys) or "REDACTED") + tail
 
         value = html.unescape(value)
+        if "%" in value and ESCAPED.search(value):
+            # Decode escaped contacts without silently changing unrelated formatting.
+            decoded = unquote(value)
+            if (
+                URL.search(decoded)
+                or EMAIL.search(decoded)
+                or SECRET.search(decoded)
+                or OBSCURED.search(decoded)
+                or next(contacts(decoded), None)
+                or self.replace_terms(decoded) != decoded
+            ):
+                value = decoded
         value = SECRET.sub("REDACTED", value)
         value = URL.sub(link, value)
         value = EMAIL.sub("REDACTED", value)
@@ -334,9 +401,17 @@ class Registry:
             value,
         )
         value = self.replace_terms(value)
-        return CONTACT.sub(
-            lambda m: m[0] if re.fullmatch(r"@user[0-9]+", m[0]) else "REDACTED", value
-        )
+        value = redact_contacts(value)
+        # Removing markup or replacing an identity can expose another token at
+        # the new boundary. Re-scan changed free text without altering IDs.
+        if "REDACTED" in value or "@" in value or ":" in value or "user" in value:
+            value = SECRET.sub("REDACTED", value)
+            value = EMAIL.sub("REDACTED", value)
+            value = OBSCURED.sub("REDACTED", value)
+            value = redact_contacts(self.replace_terms(value))
+        if "@" in value:
+            value = redact_contacts(value)
+        return value
 
     def transform(self, v, role=""):
         if isinstance(v, list):

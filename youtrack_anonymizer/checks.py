@@ -2,14 +2,16 @@
 
 import hashlib
 import re
+from functools import lru_cache
 from itertools import zip_longest
 from urllib.parse import unquote
 
-from .inventory import FILES, encode, inspect, read, records, require
-from .redact import CONTACT, EMAIL, SECRET, URL, objects
+from .inventory import FILES, check_unchanged, encode, inspect, read, records, require
+from .redact import EMAIL, SECRET, URL, contacts, objects
 
+_SCHEME = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*")
 SUSPECT = re.compile(
-    r"(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.|perm[:-])|(?<!\S)[^\s@]{1,120}@[^\s@]{1,200}\.[a-z]+|\b(?:[a-f0-9]{1,4}:){5,7}[a-f0-9]{1,4}\b|\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b"
+    r"(?i)\b(?:www\.|perm[:-])|(?<!\S)[^\s@]{1,120}@[^\s@]{1,200}\.[a-z]+|\b(?:[a-f0-9]{1,4}:){5,7}[a-f0-9]{1,4}\b|\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b"
 )
 
 
@@ -31,12 +33,17 @@ def leaked(value, reg):
         return False
     if (
         SUSPECT.search(text)
+        # Every candidate inside a scheme run has the same end position.
+        or (
+            "://" in text
+            and any(text.startswith("://", m.end()) for m in _SCHEME.finditer(text))
+        )
         or EMAIL.search(text)
         or URL.search(text)
         or SECRET.search(text)
     ):
         return True
-    if CONTACT.search(re.sub(r"@user\d+\b", "", text)):
+    if next(contacts(re.sub(r"@user\d+\b", "", text)), None):
         return True
     return reg.replace_terms(text) != text
 
@@ -65,8 +72,16 @@ def verify(raw, output, reg, original, audit=None):
     issues = {}
     links = set()
     residuals = 0
-    for kind in FILES:
-        for source, target in zip_longest(records(raw, kind), records(output, kind)):
+
+    @lru_cache(maxsize=8192)
+    def short_leak(text):
+        return leaked(text, reg)
+
+    for kind, filename in FILES.items():
+        before, after = hashlib.sha256(), hashlib.sha256()
+        for source, target in zip_longest(
+            records(raw, kind, hasher=before), records(output, kind, hasher=after)
+        ):
             require(source is not None and target is not None, "row_count_changed")
             require(encode(reg.transform(source)) == encode(target), "modified_output")
             if kind == "issue":
@@ -75,13 +90,27 @@ def verify(raw, output, reg, original, audit=None):
             for d in objects(target["payload"]):
                 if "idReadable" in d and "id" in d and kind == "issue":
                     links.add((d["id"], d["idReadable"]))
-            residuals += sum(leaked(s, reg) for s in strings(target))
+            residuals += sum(
+                short_leak(s) if len(s) <= 128 else leaked(s, reg)
+                for s in strings(target)
+            )
+        require(
+            before.hexdigest() == original["files"][filename]["sha256"], "input_changed"
+        )
+        require(
+            after.hexdigest() == current["files"][filename]["sha256"], "output_changed"
+        )
     if any(issues.get(i) != k for i, k in links):
         reasons.add("unresolved_issue_link")
     if residuals:
         reasons.add("residuals")
-    require(inspect(raw, original=True) == original, "input_changed")
-    require(inspect(output, original=False) == current, "output_changed")
+    check_unchanged(raw, original, original=True)
+    check_unchanged(output, current, original=False)
+    require(
+        not output.is_symlink()
+        and {p.name for p in output.iterdir()} == set(FILES.values()),
+        "unsafe_output",
+    )
     fingerprint = hashlib.sha256(encode(current["files"]).encode()).hexdigest()
     audit_count = 0
     if audit is None:

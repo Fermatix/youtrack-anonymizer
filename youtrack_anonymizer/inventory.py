@@ -56,11 +56,25 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def records(folder: Path, kind):
+def _lines(stream, hasher):
+    for chunk in stream:
+        if hasher is not None:
+            hasher.update(chunk)
+        line = chunk.decode("utf-8")
+        # Preserve text-mode universal newlines, including lone CR records.
+        if "\r" in line:
+            from io import StringIO
+
+            yield from StringIO(line, newline=None)
+        else:
+            yield line
+
+
+def records(folder: Path, kind, *, hasher=None):
     path = folder / FILES[kind]
     require(path.is_file() and not path.is_symlink(), "missing_or_unsafe_jsonl")
-    with path.open(encoding="utf-8") as stream:
-        for line in stream:
+    with path.open("rb") as stream:
+        for line in _lines(stream, hasher):
             record = load(line)
             require(
                 isinstance(record, dict) and record.get("entity") == kind,
@@ -91,7 +105,8 @@ def inspect(folder, *, original):
     missing_projects = 0
     for kind, filename in FILES.items():
         ids = set()
-        for row in records(folder, kind):
+        hasher = hashlib.sha256()
+        for row in records(folder, kind, hasher=hasher):
             p = row["payload"]
             obj = main_object(row)
             require(
@@ -130,7 +145,7 @@ def inspect(folder, *, original):
                     obj["commentsCount"] == len(comment_ids), "comment_count_mismatch"
                 )
                 checked += 1
-        files[filename] = {"rows": len(ids), "sha256": digest(folder / filename)}
+        files[filename] = {"rows": len(ids), "sha256": hasher.hexdigest()}
     require(counts["issues"] or counts["articles"], "empty_export")
     stats = {
         "counts": counts,
@@ -140,14 +155,30 @@ def inspect(folder, *, original):
         "issues_with_comments_count": checked,
     }
     if original:
-        manifest = read(folder / "export_manifest.json")
-        require(
-            manifest.get("schema") == "youtrack-export/1"
-            and manifest.get("complete") is True,
-            "incomplete_export",
-        )
-        for field in ("files", "counts", "issues_with_comments_count"):
-            require(stats[field] == manifest[field], "manifest_mismatch")
-        require(isinstance(manifest["field_fallbacks"], list), "invalid_fallbacks")
-        stats["field_fallback_count"] = len(manifest["field_fallbacks"])
+        stats["field_fallback_count"] = _manifest_fallbacks(folder, stats)
     return stats
+
+
+def _manifest_fallbacks(folder, stats):
+    manifest = read(folder / "export_manifest.json")
+    require(
+        manifest.get("schema") == "youtrack-export/1"
+        and manifest.get("complete") is True,
+        "incomplete_export",
+    )
+    for field in ("files", "counts", "issues_with_comments_count"):
+        require(stats[field] == manifest[field], "manifest_mismatch")
+    require(isinstance(manifest["field_fallbacks"], list), "invalid_fallbacks")
+    return len(manifest["field_fallbacks"])
+
+
+def check_unchanged(folder, stats, *, original):
+    # The validated rows were hashed as parsed. Byte equality therefore also
+    # proves equality of all derived counts and schema checks.
+    code = "input_changed" if original else "output_changed"
+    for filename in FILES.values():
+        path = folder / filename
+        require(path.is_file() and not path.is_symlink(), "missing_or_unsafe_jsonl")
+        require(digest(path) == stats["files"][filename]["sha256"], code)
+    if original:
+        require(_manifest_fallbacks(folder, stats) == stats["field_fallback_count"], code)
