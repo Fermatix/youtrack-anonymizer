@@ -8,8 +8,57 @@ from pathlib import Path
 
 from mock_api import MockYouTrack, _resources
 
-from youtrack_anonymizer.__main__ import build, recheck
+from youtrack_anonymizer.__main__ import build, export, recheck
+from youtrack_anonymizer.checks import leaked
 from youtrack_anonymizer.inventory import FILES, Invalid, inspect, read, records, save
+from youtrack_anonymizer.redact import Registry
+
+
+class PermanentTokens(unittest.TestCase):
+    def test_https_passes_both_formats_unchanged(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cfg = root / "secrets" / ".env"
+            cfg.parent.mkdir()
+            cfg.touch(mode=0o600)
+            exe = root / ".venv" / "bin" / "youtrack-parser"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            for token in (
+                "perm-synthetic.a_b-c",
+                "perm:synthetic.a_b-c",
+                "perm-",
+                "perm:",
+                "wrong",
+            ):
+                cfg.write_text(
+                    "YOUTRACK_BASE_URL=https://tracker.example.invalid\nYOUTRACK_TOKEN="
+                    + token
+                    + "\n"
+                )
+                with patch("subprocess.run") as run:
+                    run.return_value.returncode = 0
+                    if len(token) <= 5:
+                        with self.assertRaisesRegex(Invalid, "token_required"):
+                            export(root, cfg, root / "raw")
+                        run.assert_not_called()
+                    else:
+                        export(root, cfg, root / "raw")
+                        self.assertEqual(
+                            run.call_args.kwargs["env"]["YOUTRACK_TOKEN"], token
+                        )
+                        self.assertNotIn(token, str(run.call_args.args))
+
+    def test_plain_token_in_free_text(self):
+        reg = Registry()
+        reg.compile({})
+        for prefix in ("perm-", "perm:"):
+            value = "Example: " + prefix + "synthetic.part_A-b.123"
+            self.assertTrue(leaked(value, reg))
+            self.assertEqual(reg.text(value), "Example: REDACTED")
+            self.assertFalse(leaked(reg.text(value), reg))
 
 
 def fixture(folder):

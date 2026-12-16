@@ -53,7 +53,7 @@ def export(parser, env_file, raw, *, simulate=False):
     else:
         require(endpoint.scheme == "https", "https_required")
     require(
-        cfg.get("YOUTRACK_TOKEN", "").startswith("perm:")
+        cfg.get("YOUTRACK_TOKEN", "").startswith(("perm-", "perm:"))
         and len(cfg["YOUTRACK_TOKEN"]) > 5,
         "token_required",
     )

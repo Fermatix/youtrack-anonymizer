@@ -9,7 +9,7 @@ from .inventory import FILES, encode, inspect, read, records, require
 from .redact import CONTACT, EMAIL, SECRET, URL, objects
 
 SUSPECT = re.compile(
-    r"(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.|perm:)|(?<!\S)[^\s@]{1,120}@[^\s@]{1,200}\.[a-z]+|\b(?:[a-f0-9]{1,4}:){5,7}[a-f0-9]{1,4}\b|\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b"
+    r"(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.|perm[:-])|(?<!\S)[^\s@]{1,120}@[^\s@]{1,200}\.[a-z]+|\b(?:[a-f0-9]{1,4}:){5,7}[a-f0-9]{1,4}\b|\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b"
 )
 
 

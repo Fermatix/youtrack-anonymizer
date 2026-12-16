@@ -136,7 +136,7 @@ SAFE_WORDS = {
 SECRET = re.compile(r"""(?ix)
     -----BEGIN\s+[\w ]*PRIVATE\s+KEY-----[\s\S]*?(?:-----END\s+[\w ]*PRIVATE\s+KEY-----|\Z)
     |\b(?:password|passwd|passphrase|secret|api[_-]?key|(?:access[_-]?)?token|cookie|authorization|пароль|токен)["']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)
-    |\b(?:bearer|basic)\s+[\w./+~=-]+|\b(?:perm:|gh[pousr]_|github_pat_|xox[baprs]-|sk-)[\w.+/=-]{5,}
+    |\b(?:bearer|basic)\s+[\w./+~=-]+|\bperm[:-][\w.+/:~=-]+|\b(?:gh[pousr]_|github_pat_|xox[baprs]-|sk-)[\w.+/=-]{5,}
     |(?:[?&](?:signature|sig|auth|key|token|x-amz-signature)=)[^\s<>"']+
     |\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b
     |\b(?:ул(?:ица)?\.?|проспект|переулок|пер\.)\s+[А-ЯЁа-яё -]{2,64},?\s*(?:д(?:ом)?\.?\s*)?\d+[\w/-]*
