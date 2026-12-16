@@ -48,7 +48,8 @@ def leaked(value, reg):
     return reg.replace_terms(text) != text
 
 
-def verify(raw, output, reg, original, audit=None):
+def measure(raw, output, reg, original):
+    """Check integrity and count diagnostic signals independently of review policy."""
     require(
         not output.is_symlink()
         and {p.name for p in output.iterdir()} == set(FILES.values()),
@@ -112,6 +113,11 @@ def verify(raw, output, reg, original, audit=None):
         "unsafe_output",
     )
     fingerprint = hashlib.sha256(encode(current["files"]).encode()).hexdigest()
+    return current, reasons, residuals, fingerprint
+
+
+def verify(raw, output, reg, original, audit=None):
+    current, reasons, residuals, fingerprint = measure(raw, output, reg, original)
     audit_count = 0
     if audit is None:
         reasons.add("independent_review_required")

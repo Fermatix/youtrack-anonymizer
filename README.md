@@ -1,8 +1,31 @@
 # YouTrack anonymizer
 
-Local, review-gated **pseudonymization** of the JSONL snapshot produced by [youtrack-parser](https://github.com/Fermatix/youtrack-parser). Python 3.11+ on Linux/macOS, standard library only. Run `python3 -m youtrack_anonymizer` from this checkout. Only `run` starts the separately installed exporter; there is no remote model, telemetry, upload, or automatic approval.
+Local **pseudonymization** of the JSONL snapshot produced by [youtrack-parser](https://github.com/Fermatix/youtrack-parser). Python 3.11+ on Linux/macOS, standard library only. Run `python3 -m youtrack_anonymizer` from this checkout. Only `run` starts the separately installed exporter; there is no remote model, telemetry, upload, or automatic approval.
 
-## Run
+## Best effort: one to three rounds
+
+Start with a complete local parser snapshot in a private workspace. This workflow
+uses only `round`. It neither requests nor produces an approval, and never needs
+an audit file. No network calls are made. For example:
+
+```sh
+umask 077
+python3 -m youtrack_anonymizer round --raw "$W/raw" --number 1
+# Only if additional safe literal rules have been identified locally:
+python3 -m youtrack_anonymizer round --raw "$W/raw" --number 2 --rules "$W/secrets/rules-2.json"
+python3 -m youtrack_anonymizer round --raw "$W/raw" --number 3 --rules "$W/secrets/rules-3.json"
+```
+
+Round 1 builds a registry and transforms all records. For each optional correction,
+inspect remaining identifiers locally. Supply a cumulative JSON object mapping
+literal strings to `REDACTED`, `userN`, `PRJN`, `AcmeN` or `CityN` (positive N).
+Keep previous mappings and add new ones only. Each round rebuilds from the same
+ordered source. It checks hashes, counts, schema and exact transformation replay.
+It prints only the absolute path to `candidateN/data` next to the raw directory.
+Stop when no safe new corrections remain or after round 3. Never share raw data,
+private dictionaries or state. Completion does not guarantee anonymity.
+
+## Separate review-gated workflow (run, build, verify)
 
 Use a new private workspace outside any synced or version-controlled directory. In the commands below `W` is its absolute path and `P` is the absolute path of a reviewed parser checkout with a local `.venv` created by `uv sync --frozen`. Check both revisions before installation. Only use an account authorized for **all** projects and articles that it can read. No project filter is applied.
 
