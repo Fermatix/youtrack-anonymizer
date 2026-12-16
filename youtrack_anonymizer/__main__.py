@@ -1,4 +1,4 @@
-"""One-command export and pseudonymization, followed by an independent review."""
+"""Anonymize YouTrack records in up to three rounds using a shared identity map."""
 
 import argparse
 import os
@@ -168,7 +168,7 @@ def cli():
     init = sub.add_parser("init")
     init.add_argument("--env-file", required=True, type=Path)
     iteration = sub.add_parser(
-        "round", help="Build one of up to three local iterations"
+        "round", help="Run an anonymization round on the complete snapshot"
     )
     iteration.add_argument("--raw", required=True, type=Path)
     iteration.add_argument("--number", required=True, type=int, choices=(1, 2, 3))

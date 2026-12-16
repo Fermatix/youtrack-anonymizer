@@ -1,4 +1,4 @@
-"""Fetch original attachment bytes and package a completed local round. No uploads."""
+"""Download YouTrack attachments and package them with the anonymized records."""
 
 import argparse
 import hashlib

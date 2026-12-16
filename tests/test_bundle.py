@@ -42,6 +42,7 @@ class Bundle(unittest.TestCase):
                     "idReadable": "DEV-1",
                     "commentsCount": 1,
                     "summary": "Example.png",
+                    "description": "First Second",
                 },
                 "attachments": files,
                 "comments": [{"id": "3-1", "attachments": files}],
@@ -99,6 +100,33 @@ class Bundle(unittest.TestCase):
         (folder.parent.parent / "original-files" / Path(link).name).write_bytes(b"xyz")
         with self.assertRaisesRegex(Invalid, "file_changed"):
             pack(self.raw, data, self.w / "again")
+
+    def test_package_each_completed_round(self):
+        self.snapshot()
+        self.assertEqual(self.download(), 1)
+        rules = {}
+        for number, expected in enumerate(
+            ("First Second", "City1 Second", "City1 City2"), 1
+        ):
+            with self.subTest(number=number):
+                path = None
+                if number > 1:
+                    rules["First" if number == 2 else "Second"] = f"City{number - 1}"
+                    path = self.w / f"rules-{number}.json"
+                    save(path, rules)
+                data = run_round(self.raw, number, path)
+                out = self.w / f"delivery-{number}"
+                folder = pack(self.raw, data, out)
+                issue = next(records(folder, "issue"))["payload"]
+                self.assertEqual(issue["issue"]["description"], expected)
+                with zipfile.ZipFile(out / "youtrack.zip") as archive:
+                    self.assertEqual(
+                        archive.read(FILES["issue"]),
+                        (folder / FILES["issue"]).read_bytes(),
+                    )
+                    self.assertEqual(
+                        archive.read(issue["attachments"][0]["relative_path"]), b"abc"
+                    )
 
     def test_wrong_project(self):
         self.snapshot()

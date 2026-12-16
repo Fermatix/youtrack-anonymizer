@@ -157,5 +157,5 @@ def verify(raw, output, reg, original, audit=None):
             "links",
             "residual_scan",
         ],
-        "scope": "API-visible data only; no attachment bodies; not a guarantee of anonymity",
+        "scope": "YouTrack JSONL records and attachment metadata",
     }
